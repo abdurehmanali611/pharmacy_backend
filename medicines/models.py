@@ -16,8 +16,24 @@ class Medicine(models.Model):
     category = models.CharField(max_length=64, blank=True, default="")
     price = models.DecimalField(max_digits=10, decimal_places=2)
     cost = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+    UNIT_CHOICES = [
+        ("litre", "Litre"),
+        ("kilogram", "Kilogram"),
+        ("piece", "Piece"),
+        ("packet", "Packet"),
+        ("box", "Box"),
+        ("dozen", "Dozen"),
+        ("other", "Other"),
+    ]
     quantity = models.PositiveIntegerField(default=0)
+    unit = models.CharField(max_length=16, choices=UNIT_CHOICES, default="piece")
     received_quantity = models.PositiveIntegerField(default=0)
+    # Optional split selling: a pack (strip, box...) holds `pack_size` loose units (tablets...).
+    # `quantity` always counts whole packs; `loose_stock` is what is left of an opened pack.
+    pack_size = models.PositiveIntegerField(default=1)
+    loose_unit = models.CharField(max_length=24, blank=True, default="")
+    loose_price = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    loose_stock = models.PositiveIntegerField(default=0)
     paid_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
     batch_number = models.CharField(max_length=255, blank=True, default="")
     expiry_date = models.DateField(null=True, blank=True)

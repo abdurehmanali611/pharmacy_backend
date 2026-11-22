@@ -10,6 +10,7 @@ from rest_framework.response import Response
 from rest_framework import status
 from .models import Purchase
 from .serializers import PurchaseSerializer
+from medicines import stock
 from medicines.models import Medicine
 from sales_approvals.serializers import PendingSaleSerializer
 from sales_approvals.services import (
@@ -25,6 +26,7 @@ class BulkPurchaseItemSerializer(serializers.Serializer):
     medicine_id = serializers.IntegerField(required=False)
     medicine_name = serializers.CharField()
     quantity = serializers.IntegerField(min_value=1)
+    sale_unit = serializers.ChoiceField(choices=list(stock.SALE_UNITS), default=stock.PACK)
     price = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal("0.01"))
 
 
@@ -78,6 +80,7 @@ class PurchaseViewSet(viewsets.ModelViewSet):
         # On create, serializer.instance is None.
         medicine_name = serializer.validated_data.get("medicine_name")
         requested_quantity = serializer.validated_data.get("quantity") or 0
+        sale_unit = serializer.validated_data.get("sale_unit", stock.PACK)
 
         medicine = self._get_medicine_for_pharmacy(medicine_name, pharmacy_tin)
         if not medicine:
@@ -85,24 +88,20 @@ class PurchaseViewSet(viewsets.ModelViewSet):
         self._validate_not_expired(medicine)
         if requested_quantity <= 0:
             raise ValidationError({"quantity": ["Quantity must be greater than zero."]})
-        if medicine.quantity < requested_quantity:
-            raise ValidationError(
-                {
-                    "quantity": [
-                        f"Insufficient stock. Available: {medicine.quantity}."
-                    ]
-                }
-            )
 
         with transaction.atomic():
-            # Decrement stock when recording a sale.
-            medicine.quantity = medicine.quantity - requested_quantity
-            medicine.save(update_fields=["quantity"])
+            # Decrement stock when recording a sale (opening a pack when selling loose).
+            try:
+                stock.deduct(medicine, requested_quantity, sale_unit)
+            except stock.StockError as exc:
+                raise ValidationError({"quantity": [exc.message]})
+            medicine.save(update_fields=stock.STOCK_FIELDS)
 
             serializer.save(
                 pharmacy_tin=pharmacy_tin,
                 medicine=medicine,
-                cost_price=medicine.cost,
+                cost_price=stock.unit_cost(medicine, sale_unit),
+                pack_quantity=stock.pack_equivalent(medicine, requested_quantity, sale_unit),
             )
 
     def perform_update(self, serializer):
@@ -113,6 +112,7 @@ class PurchaseViewSet(viewsets.ModelViewSet):
         old_purchase: Purchase = serializer.instance
         new_medicine_name = serializer.validated_data.get("medicine_name", old_purchase.medicine_name)
         new_quantity = serializer.validated_data.get("quantity", old_purchase.quantity)
+        new_sale_unit = serializer.validated_data.get("sale_unit", old_purchase.sale_unit)
 
         if new_quantity <= 0:
             raise ValidationError({"quantity": ["Quantity must be greater than zero."]})
@@ -123,8 +123,8 @@ class PurchaseViewSet(viewsets.ModelViewSet):
             if old_medicine is None or old_medicine.pharmacy_tin != pharmacy_tin:
                 old_medicine = self._get_medicine_for_pharmacy(old_purchase.medicine_name, pharmacy_tin)
             if old_medicine:
-                old_medicine.quantity = old_medicine.quantity + old_purchase.quantity
-                old_medicine.save(update_fields=["quantity"])
+                stock.restock(old_medicine, old_purchase.quantity, old_purchase.sale_unit)
+                old_medicine.save(update_fields=stock.STOCK_FIELDS)
 
             new_medicine = (
                 old_medicine
@@ -134,22 +134,17 @@ class PurchaseViewSet(viewsets.ModelViewSet):
             if not new_medicine:
                 raise ValidationError({"medicine_name": ["Medicine not found in inventory."]})
             self._validate_not_expired(new_medicine)
-            if new_medicine.quantity < new_quantity:
-                raise ValidationError(
-                    {
-                        "quantity": [
-                            f"Insufficient stock. Available: {new_medicine.quantity}."
-                        ]
-                    }
-                )
-
-            new_medicine.quantity = new_medicine.quantity - new_quantity
-            new_medicine.save(update_fields=["quantity"])
+            try:
+                stock.deduct(new_medicine, new_quantity, new_sale_unit)
+            except stock.StockError as exc:
+                raise ValidationError({"quantity": [exc.message]})
+            new_medicine.save(update_fields=stock.STOCK_FIELDS)
 
             serializer.save(
                 pharmacy_tin=pharmacy_tin,
                 medicine=new_medicine,
-                cost_price=new_medicine.cost,
+                cost_price=stock.unit_cost(new_medicine, new_sale_unit),
+                pack_quantity=stock.pack_equivalent(new_medicine, new_quantity, new_sale_unit),
             )
 
     def perform_destroy(self, instance: Purchase):
@@ -162,8 +157,8 @@ class PurchaseViewSet(viewsets.ModelViewSet):
             if medicine is None or medicine.pharmacy_tin != pharmacy_tin:
                 medicine = self._get_medicine_for_pharmacy(instance.medicine_name, pharmacy_tin)
             if medicine:
-                medicine.quantity = medicine.quantity + instance.quantity
-                medicine.save(update_fields=["quantity"])
+                stock.restock(medicine, instance.quantity, instance.sale_unit)
+                medicine.save(update_fields=stock.STOCK_FIELDS)
             instance.delete()
 
     @action(detail=False, methods=["post"], url_path="bulk_create")
@@ -179,7 +174,6 @@ class PurchaseViewSet(viewsets.ModelViewSet):
         if not items:
             raise ValidationError({"items": ["Please add at least one medicine to sell."]})
 
-        aggregated_quantities = {}
         medicine_map = {}
         medicine_ids_for_items = []
         resolved_items = []
@@ -195,7 +189,9 @@ class PurchaseViewSet(viewsets.ModelViewSet):
                 raise ValidationError({"items": [f"{medicine_name}: Medicine not found in inventory."]})
             self._validate_not_expired(medicine)
 
-            aggregated_quantities[medicine.pk] = aggregated_quantities.get(medicine.pk, 0) + item["quantity"]
+            if item["sale_unit"] == stock.LOOSE and not stock.is_splittable(medicine):
+                raise ValidationError({"items": [f"{medicine_name} cannot be sold loose."]})
+
             medicine_map[medicine.pk] = medicine
             medicine_ids_for_items.append(medicine.pk)
             resolved_items.append(
@@ -203,6 +199,7 @@ class PurchaseViewSet(viewsets.ModelViewSet):
                     "medicine": medicine,
                     "medicine_name": medicine_name,
                     "quantity": item["quantity"],
+                    "sale_unit": item["sale_unit"],
                     "price": item["price"],
                 }
             )
@@ -246,17 +243,8 @@ class PurchaseViewSet(viewsets.ModelViewSet):
             if len(locked_medicines) != len(medicine_map):
                 raise ValidationError({"items": ["A selected medicine batch is no longer available."]})
 
-            for medicine_id, total_quantity in aggregated_quantities.items():
-                medicine = locked_medicines[medicine_id]
+            for medicine in locked_medicines.values():
                 self._validate_not_expired(medicine)
-                if medicine.quantity < total_quantity:
-                    raise ValidationError(
-                        {
-                            "items": [
-                                f"{medicine.name}: Insufficient stock. Available: {medicine.quantity}, requested: {total_quantity}."
-                            ]
-                        }
-                    )
 
             for item, medicine_id, resolved in zip(items, medicine_ids_for_items, resolved_items):
                 medicine = locked_medicines[medicine_id]
@@ -264,17 +252,24 @@ class PurchaseViewSet(viewsets.ModelViewSet):
                 quantity = item["quantity"]
                 price = item["price"]
 
-                medicine.quantity = medicine.quantity - quantity
-                medicine.save(update_fields=["quantity"])
+                sale_unit = item["sale_unit"]
+                # Lines are taken in order, so selling loose opens a new pack only when the opened one runs out.
+                try:
+                    stock.deduct(medicine, quantity, sale_unit)
+                except stock.StockError as exc:
+                    raise ValidationError({"items": [exc.message]})
+                medicine.save(update_fields=stock.STOCK_FIELDS)
 
                 purchase = Purchase.objects.create(
                     pharmacy_tin=pharmacy_tin,
                     medicine=medicine,
                     medicine_name=medicine_name,
                     quantity=quantity,
+                    sale_unit=sale_unit,
+                    pack_quantity=stock.pack_equivalent(medicine, quantity, sale_unit),
                     price=price,
                     total_price=quantity * price,
-                    cost_price=medicine.cost,
+                    cost_price=stock.unit_cost(medicine, sale_unit),
                     customer_name=customer_name,
                     discount_percent=resolved.get("discount_percent"),
                     list_price=resolved.get("list_price"),

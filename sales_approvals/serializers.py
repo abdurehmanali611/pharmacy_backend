@@ -26,6 +26,7 @@ class QuantitySaleRuleSerializer(serializers.ModelSerializer):
             "medicine_name",
             "threshold",
             "final",
+            "unit",
             "created_at",
             "updated_at",
         ]
@@ -40,6 +41,12 @@ class QuantitySaleRuleSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"final": "Final must be greater than or equal to threshold."}
             )
+        unit = attrs.get("unit", getattr(self.instance, "unit", "pack"))
+        medicine = attrs.get("medicine", getattr(self.instance, "medicine", None))
+        if unit == "loose" and medicine is not None and (medicine.pack_size or 1) <= 1:
+            raise serializers.ValidationError(
+                {"unit": f"{medicine.name} is not sold loose, so its band must count packs."}
+            )
         return attrs
 
 
@@ -47,6 +54,7 @@ class BulkQuantitySaleRuleItemSerializer(serializers.Serializer):
     medicine_id = serializers.IntegerField()
     threshold = serializers.IntegerField(min_value=1)
     final = serializers.IntegerField(min_value=1, required=False, allow_null=True)
+    unit = serializers.ChoiceField(choices=["pack", "loose"], default="pack")
 
     def validate(self, attrs):
         threshold = attrs.get("threshold")
@@ -105,6 +113,7 @@ class PendingSaleLineSerializer(serializers.ModelSerializer):
     medicine_id = serializers.IntegerField(read_only=True, allow_null=True)
     effective_price = serializers.SerializerMethodField()
     attachments = serializers.SerializerMethodField()
+    unit_name = serializers.SerializerMethodField()
 
     class Meta:
         model = PendingSaleLine
@@ -112,6 +121,8 @@ class PendingSaleLineSerializer(serializers.ModelSerializer):
             "id",
             "medicine_id",
             "medicine_name",
+            "sale_unit",
+            "unit_name",
             "original_quantity",
             "original_price",
             "trigger",
@@ -130,6 +141,15 @@ class PendingSaleLineSerializer(serializers.ModelSerializer):
 
     def get_effective_price(self, obj):
         return obj.effective_price()
+
+    def get_unit_name(self, obj):
+        """What this line's quantities count: loose units (tablets...) or the medicine's pack unit."""
+        from medicines.stock import LOOSE, loose_label
+
+        medicine = obj.medicine
+        if obj.sale_unit == LOOSE:
+            return loose_label(medicine) if medicine else "piece"
+        return medicine.unit if medicine else "piece"
 
     def get_attachments(self, obj):
         if obj.is_attachment:

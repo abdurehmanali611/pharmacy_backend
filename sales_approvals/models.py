@@ -15,6 +15,8 @@ class QuantitySaleRule(models.Model):
     )
     threshold = models.PositiveIntegerField()
     final = models.PositiveIntegerField(null=True, blank=True)
+    # What threshold / final count: whole packs, or loose units (tablets...) for split medicines.
+    unit = models.CharField(max_length=8, default="pack")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -156,6 +158,8 @@ class PendingSaleLine(models.Model):
     )
     medicine_name = models.CharField(max_length=255)
     original_quantity = models.PositiveIntegerField()
+    # Whether the quantities on this line are whole packs or loose units.
+    sale_unit = models.CharField(max_length=8, default="pack")
     original_price = models.DecimalField(max_digits=10, decimal_places=2)
     trigger = models.CharField(max_length=32, choices=TRIGGER_CHOICES, default=TRIGGER_NONE)
     is_attachment = models.BooleanField(default=False)

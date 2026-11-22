@@ -111,12 +111,18 @@ class QuantitySaleRuleViewSet(viewsets.ModelViewSet):
                             ]
                         }
                     )
+                unit = item.get("unit", "pack")
+                if unit == "loose" and (medicines[item["medicine_id"]].pack_size or 1) <= 1:
+                    raise ValidationError(
+                        {"items": [f"{medicines[item['medicine_id']].name} is not sold loose, so its band must count packs."]}
+                    )
                 created.append(
                     QuantitySaleRule.objects.create(
                         pharmacy_tin=tin,
                         medicine=medicines[item["medicine_id"]],
                         threshold=threshold,
                         final=final,
+                        unit=unit,
                     )
                 )
 

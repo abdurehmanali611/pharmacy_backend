@@ -24,6 +24,7 @@ class MedicineSerializer(serializers.ModelSerializer):
     total_cost = serializers.SerializerMethodField()
     credit_amount = serializers.SerializerMethodField()
     payment_status = serializers.SerializerMethodField()
+    loose_unit_price = serializers.SerializerMethodField()
 
     class Meta:
         model = Medicine
@@ -37,6 +38,12 @@ class MedicineSerializer(serializers.ModelSerializer):
             "price",
             "cost",
             "quantity",
+            "unit",
+            "pack_size",
+            "loose_unit",
+            "loose_price",
+            "loose_unit_price",
+            "loose_stock",
             "received_quantity",
             "paid_amount",
             "total_cost",
@@ -96,7 +103,28 @@ class MedicineSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"paid_amount": [f"Paid amount cannot exceed the total cost ({total})."]}
             )
+
+        # Split selling: a pack size above 1 turns it on and needs a loose unit.
+        size = attrs.get("pack_size", getattr(self.instance, "pack_size", 1)) or 1
+        if size > 1:
+            if not (attrs.get("loose_unit", getattr(self.instance, "loose_unit", "")) or "").strip():
+                attrs["loose_unit"] = "piece"
+            loose_stock = attrs.get("loose_stock", getattr(self.instance, "loose_stock", 0)) or 0
+            if loose_stock >= size:
+                raise serializers.ValidationError(
+                    {"loose_stock": [f"Loose stock must be less than one full pack ({size})."]}
+                )
+        else:
+            attrs["pack_size"] = 1
+            attrs["loose_unit"] = ""
+            attrs["loose_price"] = None
+            attrs["loose_stock"] = 0
         return attrs
+
+    def get_loose_unit_price(self, obj):
+        from .stock import is_splittable, loose_unit_price
+
+        return loose_unit_price(obj) if is_splittable(obj) else None
 
     def create(self, validated_data):
         quantity = validated_data.get("quantity", 0)

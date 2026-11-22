@@ -5,6 +5,7 @@ from django.db.models import Case, F, IntegerField, Value, When
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from medicines import stock
 from medicines.models import Medicine
 from purchases.models import Purchase
 from purchases.serializers import PurchaseSerializer
@@ -63,48 +64,90 @@ def get_quantity_rule(pharmacy_tin, medicine):
     ).first()
 
 
+def cart_pack_totals(resolved_items):
+    """Everything in the cart per medicine, counted in whole packs (loose units become fractions)."""
+    totals = {}
+    for item in resolved_items:
+        medicine = item["medicine"]
+        totals[medicine.pk] = totals.get(medicine.pk, Decimal("0")) + stock.pack_equivalent(
+            medicine, item["quantity"], item.get("sale_unit", stock.PACK)
+        )
+    return totals
+
+
+def rule_quantity(medicine, pack_total, rule):
+    """Express a cart total in the unit the rule was written in (packs, or loose units)."""
+    if rule is not None and rule.unit == stock.LOOSE and stock.is_splittable(medicine):
+        return pack_total * stock.pack_size(medicine)
+    return pack_total
+
+
+def rule_unit_name(medicine, rule):
+    if rule is not None and rule.unit == stock.LOOSE and stock.is_splittable(medicine):
+        return stock.loose_label(medicine)
+    return medicine.unit or "pack"
+
+
 def quantity_exceeds_final(quantity, rule):
     """Rule 1 with a final cap: qty above final is auto-rejected."""
     return bool(rule and rule.final is not None and quantity > rule.final)
 
 
-def evaluate_item_trigger(pharmacy_tin, medicine, quantity):
+def evaluate_item_trigger(pharmacy_tin, medicine, pack_total):
+    """`pack_total` is the cart's total for this medicine in whole packs (fractions allowed)."""
     if ApprovalRequiredMedicine.objects.filter(
         pharmacy_tin=pharmacy_tin, medicine=medicine
     ).exists():
         return PendingSaleLine.TRIGGER_NEEDS_APPROVAL
 
     rule = get_quantity_rule(pharmacy_tin, medicine)
-    if rule and quantity_exceeds_final(quantity, rule):
+    if rule is None:
         return PendingSaleLine.TRIGGER_NONE
-    if rule and quantity_in_band(quantity, rule.threshold, rule.final):
+    quantity = rule_quantity(medicine, pack_total, rule)
+    if quantity_exceeds_final(quantity, rule):
+        return PendingSaleLine.TRIGGER_NONE
+    if quantity_in_band(quantity, rule.threshold, rule.final):
         return PendingSaleLine.TRIGGER_QUANTITY_BAND
 
     return PendingSaleLine.TRIGGER_NONE
 
 
+def _plain(number):
+    number = Decimal(number).normalize()
+    return format(number, "f")
+
+
 def find_auto_rejected_items(pharmacy_tin, resolved_items):
     """
     Rule 1 items requested above final are auto-rejected.
+    Totals are added up per medicine across the whole cart, in the rule's own unit.
     Returns list of human-readable rejection messages.
     """
     messages = []
+    totals = cart_pack_totals(resolved_items)
+    seen = set()
     for item in resolved_items:
         medicine = item["medicine"]
-        quantity = item["quantity"]
+        if medicine.pk in seen:
+            continue
+        seen.add(medicine.pk)
         rule = get_quantity_rule(pharmacy_tin, medicine)
+        quantity = rule_quantity(medicine, totals[medicine.pk], rule)
         if quantity_exceeds_final(quantity, rule):
+            unit = rule_unit_name(medicine, rule)
             messages.append(
-                f"{item['medicine_name']}: quantity {quantity} exceeds the allowed "
-                f"maximum of {rule.final}. Sale auto-rejected."
+                f"{item['medicine_name']}: quantity {_plain(quantity)} {unit} exceeds the allowed "
+                f"maximum of {rule.final} {unit}. Sale auto-rejected."
             )
     return messages
 
 
 def cart_requires_approval(pharmacy_tin, resolved_items):
-    """resolved_items: list of dicts with medicine, quantity."""
+    """resolved_items: list of dicts with medicine, quantity, sale_unit."""
+    totals = cart_pack_totals(resolved_items)
     for item in resolved_items:
-        trigger = evaluate_item_trigger(pharmacy_tin, item["medicine"], item["quantity"])
+        medicine = item["medicine"]
+        trigger = evaluate_item_trigger(pharmacy_tin, medicine, totals[medicine.pk])
         if trigger != PendingSaleLine.TRIGGER_NONE:
             return True
     return False
@@ -158,6 +201,7 @@ def apply_customer_discounts(pharmacy_tin, customer_name, resolved_items):
 
 
 def create_pending_sale(user, pharmacy_tin, resolved_items, customer_name=""):
+    totals = cart_pack_totals(resolved_items)
     with transaction.atomic():
         pending = PendingSale.objects.create(
             pharmacy_tin=pharmacy_tin,
@@ -168,11 +212,12 @@ def create_pending_sale(user, pharmacy_tin, resolved_items, customer_name=""):
         for item in resolved_items:
             medicine = item["medicine"]
             quantity = item["quantity"]
-            trigger = evaluate_item_trigger(pharmacy_tin, medicine, quantity)
+            trigger = evaluate_item_trigger(pharmacy_tin, medicine, totals[medicine.pk])
             PendingSaleLine.objects.create(
                 pending_sale=pending,
                 medicine=medicine,
                 medicine_name=item["medicine_name"],
+                sale_unit=item.get("sale_unit", stock.PACK),
                 original_quantity=quantity,
                 original_price=item["price"],
                 discount_percent=item.get("discount_percent"),
@@ -272,29 +317,28 @@ def settle_pending_sale(pending: PendingSale):
                 )
 
             price = line.effective_price()
-            cost_price = medicine.cost if medicine else Decimal("0.00")
+            sale_unit = line.sale_unit or stock.PACK
+            cost_price = stock.unit_cost(medicine, sale_unit) if medicine else Decimal("0.00")
+            pack_quantity = stock.pack_equivalent(medicine, qty, sale_unit) if medicine else Decimal(qty)
 
             # Attachments: no stock requirement. Regular lines: decrement inventory.
             if line.is_attachment:
                 pass
             elif medicine is not None:
                 validate_not_expired(medicine)
-                if medicine.quantity < qty:
-                    raise ValidationError(
-                        {
-                            "items": [
-                                f"{medicine.name}: Insufficient stock. Available: {medicine.quantity}."
-                            ]
-                        }
-                    )
-                medicine.quantity = medicine.quantity - qty
-                medicine.save(update_fields=["quantity"])
+                try:
+                    stock.deduct(medicine, qty, sale_unit)
+                except stock.StockError as exc:
+                    raise ValidationError({"items": [exc.message]})
+                medicine.save(update_fields=stock.STOCK_FIELDS)
 
             purchase = Purchase.objects.create(
                 pharmacy_tin=pharmacy_tin,
                 medicine=medicine if not line.is_attachment else medicine,
                 medicine_name=line.medicine_name,
                 quantity=qty,
+                sale_unit=sale_unit,
+                pack_quantity=pack_quantity,
                 price=price,
                 total_price=Decimal(qty) * Decimal(price),
                 cost_price=cost_price,
