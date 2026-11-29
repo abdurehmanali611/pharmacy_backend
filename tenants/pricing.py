@@ -1,4 +1,4 @@
-"""Resolve setup/quarterly fees from the Apex pricing catalog (shared DB)."""
+"""Resolve setup/yearly fees from the Apex pricing catalog (shared DB)."""
 
 from __future__ import annotations
 
@@ -34,8 +34,7 @@ def build_modules_key(modules) -> str:
 def fallback_pricing(modules=None) -> dict:
     return {
         "setup_fee_etb": 15000,
-        "quarterly_fee_etb": 5000,
-        "yearly_fee_etb": 18000,
+        "yearly_fee_etb": 20000,
         "description": "",
     }
 
@@ -68,7 +67,6 @@ def resolve_pricing(business_type: str = "Pharmacy", modules=None) -> dict:
     if row:
         return {
             "setup_fee_etb": int(row.setup_fee_etb or 0),
-            "quarterly_fee_etb": int(row.quarterly_fee_etb or 0),
             "yearly_fee_etb": int(row.yearly_fee_etb or 0),
             "pricing_rule_id": row.id,
             "source": "catalog",

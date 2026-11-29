@@ -7,13 +7,13 @@ from django.utils import timezone
 
 from .models import TenantAccount, TenantPaymentSubmission
 
-PERIOD_DAYS = 90
+PERIOD_DAYS = 365
 WARNING_DAYS = 10
 TRIAL_ENDING_DAYS = 5  # HotCol-aligned soft window before trial final day
 GRACE_DAYS = 10
 
 DEFAULT_SETUP_FEE_ETB = 15000
-DEFAULT_QUARTERLY_FEE_ETB = 5000
+DEFAULT_YEARLY_FEE_ETB = 20000
 
 
 def catalog_default_fees() -> dict:
@@ -24,16 +24,14 @@ def catalog_default_fees() -> dict:
         fees = resolve_pricing("Pharmacy", [])
         return {
             "setup_fee_etb": int(fees.get("setup_fee_etb") or DEFAULT_SETUP_FEE_ETB),
-            "quarterly_fee_etb": int(fees.get("quarterly_fee_etb") or DEFAULT_QUARTERLY_FEE_ETB),
-            "yearly_fee_etb": int(fees.get("yearly_fee_etb") or 0),
+            "yearly_fee_etb": int(fees.get("yearly_fee_etb") or DEFAULT_YEARLY_FEE_ETB),
             "source": fees.get("source") or "fallback",
             "description": fees.get("description") or "",
         }
     except Exception:
         return {
             "setup_fee_etb": DEFAULT_SETUP_FEE_ETB,
-            "quarterly_fee_etb": DEFAULT_QUARTERLY_FEE_ETB,
-            "yearly_fee_etb": 0,
+            "yearly_fee_etb": DEFAULT_YEARLY_FEE_ETB,
             "source": "fallback",
             "description": "",
         }
@@ -87,8 +85,8 @@ def compute_period_status(tenant: TenantAccount, *, now=None) -> str:
         # No trial and unpaid setup without submission yet → treat as portal setup
         return "trial_expired"
 
-    quarterly_fee = int(tenant.quarterly_fee_etb or 0)
-    if quarterly_fee <= 0:
+    yearly_fee = int(tenant.yearly_fee_etb or 0)
+    if yearly_fee <= 0:
         return "active" if tenant.setup_fee_approved or setup_fee <= 0 else "setup_pending"
 
     paid_until = tenant.subscription_paid_until
@@ -148,12 +146,12 @@ def resolve_login_access(tenant: TenantAccount, *, role: str) -> AccessDecision:
         if is_manager:
             return AccessDecision(
                 "payment_portal",
-                TenantPaymentSubmission.KIND_QUARTERLY,
+                TenantPaymentSubmission.KIND_YEARLY,
                 period,
             )
         return AccessDecision(
             "denied",
-            TenantPaymentSubmission.KIND_QUARTERLY,
+            TenantPaymentSubmission.KIND_YEARLY,
             period,
             "Subscription payment is required. Ask your manager to renew.",
         )
@@ -175,9 +173,9 @@ def create_payment_submission(
 
     if kind not in {
         TenantPaymentSubmission.KIND_SETUP,
-        TenantPaymentSubmission.KIND_QUARTERLY,
+        TenantPaymentSubmission.KIND_YEARLY,
     }:
-        raise ValueError("payment_kind must be setup or quarterly.")
+        raise ValueError("payment_kind must be setup or yearly.")
     if channel not in PAYMENT_CHANNELS:
         raise ValueError("Invalid payment channel.")
     if len(ref) < 4:
@@ -186,7 +184,7 @@ def create_payment_submission(
     amount = (
         int(tenant.setup_fee_etb or 0)
         if kind == TenantPaymentSubmission.KIND_SETUP
-        else int(tenant.quarterly_fee_etb or 0)
+        else int(tenant.yearly_fee_etb or 0)
     )
     if amount <= 0:
         raise ValueError("No fee configured for this payment kind.")
@@ -201,9 +199,9 @@ def create_payment_submission(
         rejection_reason="Superseded by a newer submission.",
     )
 
-    quarter_number = None
-    if kind == TenantPaymentSubmission.KIND_QUARTERLY:
-        quarter_number = int(tenant.paid_quarters_count or 0) + 1
+    year_number = None
+    if kind == TenantPaymentSubmission.KIND_YEARLY:
+        year_number = int(tenant.paid_years_count or 0) + 1
 
     submission = TenantPaymentSubmission.objects.create(
         pharmacy_tin=tenant.pharmacy_tin,
@@ -212,13 +210,13 @@ def create_payment_submission(
         payment_channel=channel,
         transaction_ref=ref,
         submitted_by=submitted_by if getattr(submitted_by, "is_authenticated", False) else None,
-        quarter_number=quarter_number,
+        year_number=year_number,
     )
 
     tenant.payment_channel = channel
     tenant.payment_transaction_ref = ref
     update_fields = ["payment_channel", "payment_transaction_ref", "updated_at"]
-    if kind == TenantPaymentSubmission.KIND_QUARTERLY:
+    if kind == TenantPaymentSubmission.KIND_YEARLY:
         tenant.subscription_payment_approved = False
         update_fields.append("subscription_payment_approved")
     tenant.save(update_fields=update_fields)
@@ -242,10 +240,10 @@ def approve_setup_payment(*, tenant: TenantAccount, approved_by=None) -> TenantA
         pending.approved_by = approved_by
         pending.save(update_fields=["status", "approved_at", "approved_by"])
 
-    billing_applies = int(tenant.quarterly_fee_etb or 0) > 0
+    billing_applies = int(tenant.yearly_fee_etb or 0) > 0
     tenant.setup_fee_approved = True
     tenant.subscription_payment_approved = billing_applies
-    tenant.paid_quarters_count = 1 if billing_applies else 0
+    tenant.paid_years_count = 1 if billing_applies else 0
     tenant.billing_started_at = now if billing_applies else None
     tenant.subscription_paid_until = (
         compute_subscription_paid_until(started_at=now, periods=1) if billing_applies else None
@@ -254,7 +252,7 @@ def approve_setup_payment(*, tenant: TenantAccount, approved_by=None) -> TenantA
         update_fields=[
             "setup_fee_approved",
             "subscription_payment_approved",
-            "paid_quarters_count",
+            "paid_years_count",
             "billing_started_at",
             "subscription_paid_until",
             "updated_at",
@@ -263,15 +261,15 @@ def approve_setup_payment(*, tenant: TenantAccount, approved_by=None) -> TenantA
     return tenant
 
 
-def approve_quarterly_payment(*, tenant: TenantAccount, approved_by=None) -> TenantAccount:
-    if int(tenant.quarterly_fee_etb or 0) <= 0:
-        raise ValueError("Quarterly billing is not enabled for this tenant.")
+def approve_yearly_payment(*, tenant: TenantAccount, approved_by=None) -> TenantAccount:
+    if int(tenant.yearly_fee_etb or 0) <= 0:
+        raise ValueError("Yearly billing is not enabled for this tenant.")
 
     now = timezone.now()
     pending = (
         TenantPaymentSubmission.objects.filter(
             pharmacy_tin=tenant.pharmacy_tin,
-            payment_kind=TenantPaymentSubmission.KIND_QUARTERLY,
+            payment_kind=TenantPaymentSubmission.KIND_YEARLY,
             status=TenantPaymentSubmission.STATUS_PENDING,
         )
         .order_by("-submitted_at")
@@ -283,21 +281,19 @@ def approve_quarterly_payment(*, tenant: TenantAccount, approved_by=None) -> Ten
         pending.approved_by = approved_by
         pending.save(update_fields=["status", "approved_at", "approved_by"])
 
-    next_periods = int(tenant.paid_quarters_count or 0) + 1
     started = tenant.billing_started_at or tenant.created_at or now
     if not tenant.billing_started_at:
         tenant.billing_started_at = started
 
     tenant.subscription_payment_approved = True
-    tenant.paid_quarters_count = next_periods
-    tenant.subscription_paid_until = compute_subscription_paid_until(
-        started_at=started,
-        periods=next_periods,
-    )
+    tenant.paid_years_count = int(tenant.paid_years_count or 0) + 1
+    # Each approved payment adds one year to the date the pharmacy is already covered until.
+    covered_until = tenant.subscription_paid_until or started
+    tenant.subscription_paid_until = covered_until + timedelta(days=PERIOD_DAYS)
     tenant.save(
         update_fields=[
             "subscription_payment_approved",
-            "paid_quarters_count",
+            "paid_years_count",
             "subscription_paid_until",
             "billing_started_at",
             "updated_at",
@@ -319,21 +315,21 @@ def reject_payment_submission(*, submission: TenantPaymentSubmission, reason: st
 
 def release_billing_hold(*, tenant: TenantAccount) -> TenantAccount:
     now = timezone.now()
-    billing_applies = int(tenant.quarterly_fee_etb or 0) > 0
+    billing_applies = int(tenant.yearly_fee_etb or 0) > 0
     tenant.billing_hold = False
     tenant.billing_started_at = now
     if billing_applies and tenant.setup_fee_approved:
-        tenant.paid_quarters_count = max(int(tenant.paid_quarters_count or 0), 1)
+        tenant.paid_years_count = max(int(tenant.paid_years_count or 0), 1)
         tenant.subscription_payment_approved = True
         tenant.subscription_paid_until = compute_subscription_paid_until(
             started_at=now,
-            periods=tenant.paid_quarters_count,
+            periods=tenant.paid_years_count,
         )
     tenant.save(
         update_fields=[
             "billing_hold",
             "billing_started_at",
-            "paid_quarters_count",
+            "paid_years_count",
             "subscription_payment_approved",
             "subscription_paid_until",
             "updated_at",
@@ -347,11 +343,11 @@ def billing_snapshot(tenant: TenantAccount) -> dict:
     return {
         "pharmacy_tin": tenant.pharmacy_tin,
         "setup_fee_etb": tenant.setup_fee_etb,
-        "quarterly_fee_etb": tenant.quarterly_fee_etb,
+        "yearly_fee_etb": tenant.yearly_fee_etb,
         "setup_fee_approved": tenant.setup_fee_approved,
         "subscription_payment_approved": tenant.subscription_payment_approved,
         "subscription_paid_until": tenant.subscription_paid_until,
-        "paid_quarters_count": tenant.paid_quarters_count,
+        "paid_years_count": tenant.paid_years_count,
         "billing_hold": tenant.billing_hold,
         "billing_started_at": tenant.billing_started_at,
         "free_trial_ends_at": tenant.free_trial_ends_at,

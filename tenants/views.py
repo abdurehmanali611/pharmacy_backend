@@ -27,8 +27,7 @@ class PublicPricingView(APIView):
             {
                 "business_type": "Pharmacy",
                 "setup_fee_etb": fees["setup_fee_etb"],
-                "quarterly_fee_etb": fees["quarterly_fee_etb"],
-                "yearly_fee_etb": fees.get("yearly_fee_etb") or 0,
+                "yearly_fee_etb": fees["yearly_fee_etb"],
                 "source": fees.get("source") or "fallback",
                 "description": fees.get("description") or "",
             }
@@ -63,7 +62,7 @@ class SubmitTenantPaymentView(APIView):
             if not tenant.setup_fee_approved:
                 payment_kind = TenantPaymentSubmission.KIND_SETUP
             else:
-                payment_kind = TenantPaymentSubmission.KIND_QUARTERLY
+                payment_kind = TenantPaymentSubmission.KIND_YEARLY
 
         if access.access_mode == "full" and payment_kind == TenantPaymentSubmission.KIND_SETUP:
             if tenant.setup_fee_approved:

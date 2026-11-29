@@ -23,8 +23,7 @@ def ensure_tenant_account(
             "logo_url": (logo_url or "").strip(),
             "account_status": TenantAccount.STATUS_ACTIVE,
             "setup_fee_etb": fees["setup_fee_etb"],
-            "quarterly_fee_etb": fees["quarterly_fee_etb"],
-            "yearly_fee_etb": fees.get("yearly_fee_etb") or 0,
+            "yearly_fee_etb": fees["yearly_fee_etb"],
             "sales_agent": sales_agent,
             "setup_fee_approved": False,
             "subscription_payment_approved": False,
@@ -46,8 +45,8 @@ def ensure_tenant_account(
             if tenant.setup_fee_etb != fees["setup_fee_etb"]:
                 tenant.setup_fee_etb = fees["setup_fee_etb"]
                 dirty = True
-            if tenant.quarterly_fee_etb != fees["quarterly_fee_etb"]:
-                tenant.quarterly_fee_etb = fees["quarterly_fee_etb"]
+            if tenant.yearly_fee_etb != fees["yearly_fee_etb"]:
+                tenant.yearly_fee_etb = fees["yearly_fee_etb"]
                 dirty = True
         if dirty:
             tenant.save()

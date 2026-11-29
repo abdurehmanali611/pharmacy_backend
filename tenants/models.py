@@ -29,14 +29,13 @@ class TenantAccount(models.Model):
 
     # Billing (HotCol-style, property-level)
     setup_fee_etb = models.PositiveIntegerField(default=15000)
-    quarterly_fee_etb = models.PositiveIntegerField(default=5000)
-    yearly_fee_etb = models.PositiveIntegerField(default=18000)
+    yearly_fee_etb = models.PositiveIntegerField(default=20000)
     payment_channel = models.CharField(max_length=64, blank=True, default="")
     payment_transaction_ref = models.CharField(max_length=128, blank=True, default="")
     setup_fee_approved = models.BooleanField(default=False)
     subscription_payment_approved = models.BooleanField(default=False)
     subscription_paid_until = models.DateTimeField(null=True, blank=True)
-    paid_quarters_count = models.PositiveIntegerField(default=0)
+    paid_years_count = models.PositiveIntegerField(default=0)
     billing_hold = models.BooleanField(default=False)
     billing_started_at = models.DateTimeField(null=True, blank=True)
     free_trial_ends_at = models.DateTimeField(null=True, blank=True)
@@ -64,11 +63,9 @@ class TenantAccount(models.Model):
 
 class TenantPaymentSubmission(models.Model):
     KIND_SETUP = "setup"
-    KIND_QUARTERLY = "quarterly"
     KIND_YEARLY = "yearly"
     KIND_CHOICES = [
         (KIND_SETUP, "Setup"),
-        (KIND_QUARTERLY, "Quarterly"),
         (KIND_YEARLY, "Yearly"),
     ]
 
@@ -117,7 +114,7 @@ class TenantPaymentSubmission(models.Model):
         related_name="rejected_payment_submissions",
     )
     rejection_reason = models.TextField(blank=True, default="")
-    quarter_number = models.PositiveIntegerField(null=True, blank=True)
+    year_number = models.PositiveIntegerField(null=True, blank=True)
 
     class Meta:
         ordering = ["-submitted_at"]
@@ -146,7 +143,7 @@ class TenantModuleChangeRequest(models.Model):
     review_note = models.TextField(blank=True, default="")
     reviewed_at = models.DateTimeField(null=True, blank=True)
     setup_fee_snapshot = models.PositiveIntegerField(null=True, blank=True)
-    quarterly_fee_snapshot = models.PositiveIntegerField(null=True, blank=True)
+    yearly_fee_snapshot = models.PositiveIntegerField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -203,8 +200,7 @@ class SubscriptionPricingRule(models.Model):
     modules_key = models.CharField(max_length=255, db_index=True)
     modules = models.JSONField(default=list, blank=True)
     setup_fee_etb = models.PositiveIntegerField(default=15000)
-    quarterly_fee_etb = models.PositiveIntegerField(default=5000)
-    yearly_fee_etb = models.PositiveIntegerField(default=18000)
+    yearly_fee_etb = models.PositiveIntegerField(default=20000)
     description = models.CharField(max_length=255, blank=True, default="")
     is_active = models.BooleanField(default=True, db_index=True)
     sort_order = models.IntegerField(default=0)
