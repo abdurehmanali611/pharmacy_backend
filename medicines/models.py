@@ -43,10 +43,11 @@ class Medicine(models.Model):
     loose_unit = models.CharField(max_length=24, blank=True, default="")
     loose_price = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
     loose_stock = models.PositiveIntegerField(default=0)
-    # Critical level: the medicine is flagged once stock is at or below this amount,
-    # counted in whole packs ("pack") or in loose units ("loose").
+    # Critical level: the medicine is flagged once stock is at or below this amount.
+    # `critical_unit` is the unit it is counted in (any unit name); the loose unit counts loose
+    # units, anything else counts whole packs. Empty means "the medicine's own unit".
     critical_amount = models.PositiveIntegerField(null=True, blank=True)
-    critical_unit = models.CharField(max_length=8, default="pack")
+    critical_unit = models.CharField(max_length=16, blank=True, default="")
     paid_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
     batch_number = models.CharField(max_length=255, blank=True, default="")
     expiry_date = models.DateField(null=True, blank=True)
