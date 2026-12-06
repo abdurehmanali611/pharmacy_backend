@@ -23,6 +23,15 @@ class Medicine(models.Model):
         ("packet", "Packet"),
         ("box", "Box"),
         ("dozen", "Dozen"),
+        ("tin", "Tin"),
+        ("each", "Each"),
+        ("strip", "Strip"),
+        ("bottle", "Bottle"),
+        ("tube", "Tube"),
+        ("ampoule", "Ampoule"),
+        ("vial", "Vial"),
+        ("bag", "Bag"),
+        ("roll", "Roll"),
         ("other", "Other"),
     ]
     quantity = models.PositiveIntegerField(default=0)
