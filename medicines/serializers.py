@@ -44,6 +44,8 @@ class MedicineSerializer(serializers.ModelSerializer):
             "loose_price",
             "loose_unit_price",
             "loose_stock",
+            "critical_amount",
+            "critical_unit",
             "received_quantity",
             "paid_amount",
             "total_cost",
@@ -119,6 +121,13 @@ class MedicineSerializer(serializers.ModelSerializer):
             attrs["loose_unit"] = ""
             attrs["loose_price"] = None
             attrs["loose_stock"] = 0
+
+        # Critical level: counted in loose units only for medicines that are sold loose.
+        unit = attrs.get("critical_unit", getattr(self.instance, "critical_unit", "pack")) or "pack"
+        if unit not in ("pack", "loose"):
+            raise serializers.ValidationError({"critical_unit": ["Choose a pack or loose unit."]})
+        if unit == "loose" and size <= 1:
+            attrs["critical_unit"] = "pack"
         return attrs
 
     def get_loose_unit_price(self, obj):
