@@ -102,6 +102,12 @@ class MedicineSerializer(serializers.ModelSerializer):
         total = Decimal(received) * Decimal(cost)
         paid = attrs.get("paid_amount")
         if paid is not None and paid > total:
+            # Lowering the quantity or cost of a line that was already paid shrinks what is owed.
+            # The paid amount the form sent back is just the old one, so trim it instead of refusing.
+            if self.instance is not None and paid == self.instance.paid_amount:
+                attrs["paid_amount"] = total.quantize(Decimal("0.01"))
+                paid = attrs["paid_amount"]
+        if paid is not None and paid > total:
             raise serializers.ValidationError(
                 {"paid_amount": [f"Paid amount cannot exceed the total cost ({total})."]}
             )
