@@ -41,6 +41,7 @@ CATEGORY_LABELS = {
     "medical_supplies": "Medical Supplies & Equipments",
     "cns_drugs": "CNS Drugs",
     "respiratory": "Respiratory Drugs",
+    "sanitary_pad": "Sanitary Pad",
 }
 
 
