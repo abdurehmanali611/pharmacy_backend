@@ -34,6 +34,8 @@ class Medicine(models.Model):
         ("roll", "Roll"),
         ("other", "Other"),
     ]
+    # Dosage form / route (syrup, tab, IM, IV...). Optional.
+    dosage = models.CharField(max_length=16, blank=True, default="")
     quantity = models.PositiveIntegerField(default=0)
     unit = models.CharField(max_length=16, choices=UNIT_CHOICES, default="piece")
     received_quantity = models.PositiveIntegerField(default=0)

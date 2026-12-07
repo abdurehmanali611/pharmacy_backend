@@ -51,4 +51,14 @@ class InvoiceSerializer(serializers.ModelSerializer):
         if supplier is None:
             raise serializers.ValidationError({"supplier_id": ["Please select a supplier."]})
 
+        # A credit invoice has no payment method yet; a paid one cannot be paid "by credit".
+        status = attrs.get("invoice_status", getattr(self.instance, "invoice_status", None))
+        method = attrs.get("invoice_payment_method", getattr(self.instance, "invoice_payment_method", None))
+        if status == "unpaid":
+            attrs["invoice_payment_method"] = "Credit"
+        elif method == "Credit":
+            raise serializers.ValidationError(
+                {"invoice_payment_method": ["Choose Cash, Bank or Telebirr for a paid invoice."]}
+            )
+
         return attrs

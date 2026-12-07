@@ -35,6 +35,7 @@ class MedicineSerializer(serializers.ModelSerializer):
             "selected_supplier_id",
             "name",
             "category",
+            "dosage",
             "price",
             "cost",
             "quantity",

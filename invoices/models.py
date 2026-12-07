@@ -6,7 +6,7 @@ from suppliers.models import Supplier
 class Invoice(models.Model):
     STATUS_CHOICES = [
         ("paid", "Paid"),
-        ("unpaid", "Unpaid"),
+        ("unpaid", "Credit"),
     ]
     TYPE_CHOICES = [
         ("purchase", "Purchase"),

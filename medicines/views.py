@@ -359,6 +359,7 @@ class MedicineViewSet(viewsets.ModelViewSet):
         idx = {
             "name": col("name"),
             "category": col("category"),
+            "dosage": col("dosage"),
             "price": col("price"),
             "cost": col("cost"),
             "quantity": col("quantity"),
@@ -385,6 +386,7 @@ class MedicineViewSet(viewsets.ModelViewSet):
             payload = {
                 "name": (str(get("name")).strip() if get("name") is not None else ""),
                 "category": (str(get("category")).strip() if get("category") is not None else ""),
+                "dosage": (str(get("dosage")).strip().lower() if get("dosage") is not None else ""),
                 "price": get("price"),
                 "cost": get("cost") if get("cost") is not None else 0,
                 "quantity": get("quantity"),
@@ -434,6 +436,7 @@ class MedicineViewSet(viewsets.ModelViewSet):
                 "supplier_id": supplier.id if supplier else None,
                 "name": payload["name"],
                 "category": payload["category"],
+                "dosage": payload["dosage"],
                 "price": payload["price"],
                 "cost": payload["cost"],
                 "quantity": payload["quantity"],
