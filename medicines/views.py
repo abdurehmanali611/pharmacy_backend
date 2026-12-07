@@ -12,17 +12,19 @@ from rest_framework.response import Response
 from rest_framework import status
 
 from openpyxl import load_workbook
+from sales_approvals.services import agent_display_name
 from suppliers.models import Supplier
 
 from django.utils import timezone
 
 from . import stock as dispensing
-from .models import CreditPayment, Medicine, StockLoss
+from .models import CreditPayment, Medicine, StockLoss, StockOut
 from .serializers import (
     CreditPaymentSerializer,
     MedicineSerializer,
     RegisterStockLossSerializer,
     StockLossSerializer,
+    StockOutRecordSerializer,
     StockOutSerializer,
 )
 
@@ -247,6 +249,12 @@ class MedicineViewSet(viewsets.ModelViewSet):
             status=status.HTTP_201_CREATED,
         )
 
+    @action(detail=False, methods=["get"], url_path="stock_outs", pagination_class=None)
+    def stock_outs(self, request):
+        """Every store-to-dispensary movement for this pharmacy, newest first."""
+        qs = StockOut.objects.filter(pharmacy_tin=self._tin(request))
+        return Response(StockOutRecordSerializer(qs, many=True).data)
+
     @action(detail=False, methods=["post"], url_path="stock_out")
     def stock_out(self, request):
         """
@@ -279,6 +287,17 @@ class MedicineViewSet(viewsets.ModelViewSet):
                 except dispensing.StockError as exc:
                     raise ValidationError({"items": [exc.message]})
                 medicine.save(update_fields=["dispensary_quantity", "updated_at"])
+                StockOut.objects.create(
+                    pharmacy_tin=pharmacy_tin,
+                    medicine=medicine,
+                    medicine_name=medicine.name,
+                    batch_number=medicine.batch_number,
+                    unit=medicine.unit,
+                    quantity=quantity,
+                    note=serializer.validated_data.get("note", "").strip(),
+                    created_by=request.user,
+                    created_by_name=agent_display_name(request.user),
+                )
 
         return Response({"detail": f"Stocked out {len(requested)} medicine(s). They are ready to sell."})
 

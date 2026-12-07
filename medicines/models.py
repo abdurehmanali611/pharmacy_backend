@@ -108,6 +108,40 @@ class StockLoss(models.Model):
         return f"{self.kind} {self.medicine_name} x{self.quantity} ({self.pharmacy_tin})"
 
 
+class StockOut(models.Model):
+    """One movement of packs from the store to the dispensary."""
+
+    pharmacy_tin = models.CharField(max_length=50, db_index=True)
+    medicine = models.ForeignKey(
+        Medicine,
+        on_delete=models.SET_NULL,
+        related_name="stock_outs",
+        null=True,
+        blank=True,
+    )
+    # Copied at the time of the movement so the history survives edits and deletion.
+    medicine_name = models.CharField(max_length=255)
+    batch_number = models.CharField(max_length=255, blank=True, default="")
+    unit = models.CharField(max_length=16, blank=True, default="")
+    quantity = models.PositiveIntegerField()
+    note = models.CharField(max_length=500, blank=True, default="")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="stock_outs_recorded",
+    )
+    created_by_name = models.CharField(max_length=255, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self):
+        return f"{self.medicine_name} x{self.quantity} ({self.pharmacy_tin})"
+
+
 class CreditPayment(models.Model):
     """
     One payment made against a credit stock line.

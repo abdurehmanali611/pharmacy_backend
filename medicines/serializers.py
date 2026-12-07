@@ -4,7 +4,7 @@ from rest_framework import serializers
 
 from suppliers.models import Supplier
 
-from .models import CreditPayment, Medicine, StockLoss
+from .models import CreditPayment, Medicine, StockLoss, StockOut
 
 class MedicineSerializer(serializers.ModelSerializer):
     supplier_id = serializers.PrimaryKeyRelatedField(
@@ -195,6 +195,25 @@ class RegisterStockLossSerializer(serializers.Serializer):
 
 class StockOutSerializer(serializers.Serializer):
     items = StockLossItemSerializer(many=True, allow_empty=False)
+    note = serializers.CharField(required=False, allow_blank=True, max_length=500)
+
+
+class StockOutRecordSerializer(serializers.ModelSerializer):
+    medicine_id = serializers.IntegerField(read_only=True, allow_null=True)
+
+    class Meta:
+        model = StockOut
+        fields = [
+            "id",
+            "medicine_id",
+            "medicine_name",
+            "batch_number",
+            "unit",
+            "quantity",
+            "note",
+            "created_by_name",
+            "created_at",
+        ]
 
 
 class StockLossSerializer(serializers.ModelSerializer):
