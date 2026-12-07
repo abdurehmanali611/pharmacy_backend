@@ -14,12 +14,16 @@ from rest_framework import status
 from openpyxl import load_workbook
 from suppliers.models import Supplier
 
+from django.utils import timezone
+
+from . import stock as dispensing
 from .models import CreditPayment, Medicine, StockLoss
 from .serializers import (
     CreditPaymentSerializer,
     MedicineSerializer,
     RegisterStockLossSerializer,
     StockLossSerializer,
+    StockOutSerializer,
 )
 
 # Category values are stored as slugs, but people search by the label they see in the UI.
@@ -243,9 +247,47 @@ class MedicineViewSet(viewsets.ModelViewSet):
             status=status.HTTP_201_CREATED,
         )
 
+    @action(detail=False, methods=["post"], url_path="stock_out")
+    def stock_out(self, request):
+        """
+        Move packs from the store to the dispensary so they can be sold.
+        Body: {"items": [{"medicine_id": 1, "quantity": 5}, ...]}
+        """
+        pharmacy_tin = self._tin(request)
+        serializer = StockOutSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        requested = {}
+        for item in serializer.validated_data["items"]:
+            requested[item["medicine_id"]] = requested.get(item["medicine_id"], 0) + item["quantity"]
+
+        with transaction.atomic():
+            medicines = {
+                m.pk: m
+                for m in Medicine.objects.select_for_update().filter(pharmacy_tin=pharmacy_tin, pk__in=requested)
+            }
+            if len(medicines) != len(requested):
+                raise ValidationError({"items": ["One or more medicines were not found."]})
+
+            today = timezone.localdate()
+            for medicine_id, quantity in requested.items():
+                medicine = medicines[medicine_id]
+                if medicine.expiry_date and medicine.expiry_date < today:
+                    raise ValidationError({"items": [f"{medicine.name} is expired and cannot be stocked out."]})
+                try:
+                    dispensing.stock_out(medicine, quantity)
+                except dispensing.StockError as exc:
+                    raise ValidationError({"items": [exc.message]})
+                medicine.save(update_fields=["dispensary_quantity", "updated_at"])
+
+        return Response({"detail": f"Stocked out {len(requested)} medicine(s). They are ready to sell."})
+
     @action(detail=False, methods=["post"], url_path="register_loss")
     def register_loss(self, request):
-        """Record damaged/wasted stock for one or many medicines and deduct it from inventory."""
+        """
+        Remove stock as damaged/wasted, or recall it to the supplier. A recall also takes the
+        returned units off what was received, so what is owed for the line goes down.
+        """
         profile = getattr(request.user, "profile", None)
         pharmacy_tin = getattr(profile, "pharmacy_tin", "")
         if not pharmacy_tin:
@@ -261,6 +303,7 @@ class MedicineViewSet(viewsets.ModelViewSet):
             requested[item["medicine_id"]] = requested.get(item["medicine_id"], 0) + item["quantity"]
 
         records = []
+        refunds = []
         with transaction.atomic():
             medicines = {
                 m.pk: m
@@ -282,7 +325,18 @@ class MedicineViewSet(viewsets.ModelViewSet):
                         }
                     )
                 medicine.quantity = medicine.quantity - quantity
-                medicine.save(update_fields=["quantity", "updated_at"])
+                # Take it from the store first; the dispensary only shrinks if the store runs out.
+                medicine.dispensary_quantity = min(medicine.dispensary_quantity, medicine.quantity)
+                changed = ["quantity", "dispensary_quantity", "updated_at"]
+                if data["kind"] == StockLoss.KIND_RECALL:
+                    medicine.received_quantity = max(0, medicine.received_quantity - quantity)
+                    total = self._total(medicine)
+                    paid = Decimal(medicine.paid_amount)
+                    if paid > total:
+                        refunds.append(f"{medicine.name}: {paid - total}")
+                        medicine.paid_amount = total
+                    changed += ["received_quantity", "paid_amount"]
+                medicine.save(update_fields=changed)
                 records.append(
                     StockLoss.objects.create(
                         pharmacy_tin=pharmacy_tin,
@@ -299,7 +353,11 @@ class MedicineViewSet(viewsets.ModelViewSet):
 
         return Response(
             {
-                "detail": f"Recorded {len(records)} damaged/wasted item(s).",
+                "detail": (
+                    f"Recorded {len(records)} "
+                    f"{'recalled' if data['kind'] == StockLoss.KIND_RECALL else 'damaged/wasted'} item(s)."
+                    + (f" Supplier owes you back (ETB) {'; '.join(refunds)}." if refunds else "")
+                ),
                 "results": StockLossSerializer(records, many=True).data,
             },
             status=status.HTTP_201_CREATED,

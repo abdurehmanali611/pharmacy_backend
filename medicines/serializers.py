@@ -48,6 +48,7 @@ class MedicineSerializer(serializers.ModelSerializer):
             "critical_amount",
             "critical_unit",
             "received_quantity",
+            "dispensary_quantity",
             "paid_amount",
             "total_cost",
             "credit_amount",
@@ -70,6 +71,7 @@ class MedicineSerializer(serializers.ModelSerializer):
             "supplier_phone",
             "supplier_email",
             "received_quantity",
+            "dispensary_quantity",
             "total_cost",
             "credit_amount",
             "payment_status",
@@ -151,6 +153,8 @@ class MedicineSerializer(serializers.ModelSerializer):
         if "quantity" in validated_data:
             delta = validated_data["quantity"] - instance.quantity
             validated_data["received_quantity"] = max(0, instance.received_quantity + delta)
+            # The dispensary can never hold more than there is; corrections come off the store first.
+            validated_data["dispensary_quantity"] = min(instance.dispensary_quantity, validated_data["quantity"])
         return super().update(instance, validated_data)
 
     def _total(self, obj):
@@ -182,8 +186,14 @@ class StockLossItemSerializer(serializers.Serializer):
 
 
 class RegisterStockLossSerializer(serializers.Serializer):
-    kind = serializers.ChoiceField(choices=[StockLoss.KIND_DAMAGED_WASTED], default=StockLoss.KIND_DAMAGED_WASTED)
+    kind = serializers.ChoiceField(
+        choices=[StockLoss.KIND_DAMAGED_WASTED, StockLoss.KIND_RECALL], default=StockLoss.KIND_DAMAGED_WASTED
+    )
     note = serializers.CharField(required=False, allow_blank=True, max_length=500)
+    items = StockLossItemSerializer(many=True, allow_empty=False)
+
+
+class StockOutSerializer(serializers.Serializer):
     items = StockLossItemSerializer(many=True, allow_empty=False)
 
 

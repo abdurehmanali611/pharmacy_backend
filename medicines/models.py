@@ -39,6 +39,9 @@ class Medicine(models.Model):
     quantity = models.PositiveIntegerField(default=0)
     unit = models.CharField(max_length=16, choices=UNIT_CHOICES, default="piece")
     received_quantity = models.PositiveIntegerField(default=0)
+    # Packs of `quantity` the pharmacist has stocked out to the dispensary; only these can be
+    # sold. The rest (`quantity - dispensary_quantity`) is still in the store.
+    dispensary_quantity = models.PositiveIntegerField(default=0)
     # Optional split selling: a pack (strip, box...) holds `pack_size` loose units (tablets...).
     # `quantity` always counts whole packs; `loose_stock` is what is left of an opened pack.
     pack_size = models.PositiveIntegerField(default=1)
@@ -66,11 +69,13 @@ class Medicine(models.Model):
 
 
 class StockLoss(models.Model):
-    """Audit record for stock removed because it was damaged or wasted."""
+    """Audit record for stock removed: damaged/wasted, or recalled back to the supplier."""
 
     KIND_DAMAGED_WASTED = "damaged_wasted"
+    KIND_RECALL = "recall"
     KIND_CHOICES = [
         (KIND_DAMAGED_WASTED, "Damaged / wasted"),
+        (KIND_RECALL, "Recall"),
     ]
 
     pharmacy_tin = models.CharField(max_length=50, db_index=True)

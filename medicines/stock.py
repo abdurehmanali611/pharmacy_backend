@@ -4,6 +4,9 @@ Split selling: a pack (strip, box...) can be sold whole or by the loose unit (ta
 Stock is two numbers on the medicine: `quantity` (whole packs) and `loose_stock` (loose units
 left from an opened pack, always fewer than one pack). Selling loose first uses the opened
 pack and opens a new one automatically when it runs out.
+
+Only packs that were stocked out to the dispensary (`dispensary_quantity`, part of `quantity`)
+can be sold or opened.
 """
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -66,6 +69,24 @@ def stock_text(medicine):
     return packs
 
 
+def _not_ready(medicine):
+    store = medicine.quantity - medicine.dispensary_quantity
+    ready = f"{medicine.dispensary_quantity} ready to sell"
+    if is_splittable(medicine) and medicine.loose_stock:
+        ready += f" + {medicine.loose_stock} {loose_label(medicine)}"
+    if store > 0:
+        return StockError(f"{medicine.name}: only {ready}. Stock out more from the store first ({store} there).")
+    return StockError(f"{medicine.name}: Insufficient stock. Available: {stock_text(medicine)}.")
+
+
+def stock_out(medicine, quantity):
+    """Move whole packs from the store to the dispensary. Caller saves."""
+    store = medicine.quantity - medicine.dispensary_quantity
+    if quantity > store:
+        raise StockError(f"{medicine.name}: only {max(0, store)} left in the store.")
+    medicine.dispensary_quantity += quantity
+
+
 def deduct(medicine, quantity, sale_unit):
     """Take `quantity` (in `sale_unit`) out of stock, opening packs as needed. Caller saves."""
     if sale_unit == LOOSE:
@@ -77,14 +98,16 @@ def deduct(medicine, quantity, sale_unit):
             return
         need = quantity - medicine.loose_stock
         packs_to_open = -(-need // size)
-        if packs_to_open > medicine.quantity:
-            raise StockError(f"{medicine.name}: Insufficient stock. Available: {stock_text(medicine)}.")
+        if packs_to_open > min(medicine.dispensary_quantity, medicine.quantity):
+            raise _not_ready(medicine)
         medicine.quantity -= packs_to_open
+        medicine.dispensary_quantity -= packs_to_open
         medicine.loose_stock = medicine.loose_stock + packs_to_open * size - quantity
         return
-    if medicine.quantity < quantity:
-        raise StockError(f"{medicine.name}: Insufficient stock. Available: {stock_text(medicine)}.")
+    if min(medicine.dispensary_quantity, medicine.quantity) < quantity:
+        raise _not_ready(medicine)
     medicine.quantity -= quantity
+    medicine.dispensary_quantity -= quantity
 
 
 def restock(medicine, quantity, sale_unit):
@@ -92,8 +115,10 @@ def restock(medicine, quantity, sale_unit):
     if sale_unit == LOOSE and is_splittable(medicine):
         extra_packs, medicine.loose_stock = divmod(medicine.loose_stock + quantity, pack_size(medicine))
         medicine.quantity += extra_packs
+        medicine.dispensary_quantity += extra_packs
         return
     medicine.quantity += quantity
+    medicine.dispensary_quantity += quantity
 
 
-STOCK_FIELDS = ["quantity", "loose_stock", "updated_at"]
+STOCK_FIELDS = ["quantity", "dispensary_quantity", "loose_stock", "updated_at"]
