@@ -176,8 +176,8 @@ class SignupRegistrationStatusView(APIView):
 
         tin = (user.profile.pharmacy_tin or "").strip()
         tenant = TenantAccount.objects.filter(pharmacy_tin=tin).first()
-        if not tenant:
-            return Response({"status": "not_found", "detail": "Tenant not found."})
+        if not tenant or tenant.account_status == TenantAccount.STATUS_DELETED:
+            return Response({"status": "not_found", "detail": "Registration not found."})
 
         if tenant.setup_fee_approved or int(tenant.setup_fee_etb or 0) <= 0:
             return Response(
@@ -218,12 +218,16 @@ class SignupRegistrationStatusView(APIView):
                     "rejection_reason": pending.rejection_reason,
                 }
             )
+        # No request is waiting for review (it was removed or reset), so there is
+        # nothing to wait for: ask for the payment details again.
         return Response(
             {
-                "status": "pending",
+                "status": "rejected",
+                "request_reset": True,
                 "pharmacy_name": tenant.pharmacy_name,
                 "pharmacy_tin": tenant.pharmacy_tin,
                 "setup_fee_etb": tenant.setup_fee_etb,
+                "rejection_reason": "Your payment request was reset. Enter your payment details again.",
             }
         )
 
@@ -252,7 +256,7 @@ class ResubmitSignupSetupPaymentView(APIView):
             )
 
         tenant = TenantAccount.objects.filter(pharmacy_tin=profile.pharmacy_tin).first()
-        if not tenant:
+        if not tenant or tenant.account_status == TenantAccount.STATUS_DELETED:
             return Response({"detail": "Tenant not found."}, status=status.HTTP_404_NOT_FOUND)
         if tenant.setup_fee_approved:
             return Response(
