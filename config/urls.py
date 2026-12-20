@@ -31,4 +31,6 @@ urlpatterns = [
     path("api/cashouts/", include("cashouts.urls")),
     path("api/billing/", include("tenants.urls")),
     path("api/sales-approvals/", include("sales_approvals.urls")),
+    path("api/apex/", include("apex.urls")),
+    path("api/tenants/", include("tenants.apex_urls")),
 ]

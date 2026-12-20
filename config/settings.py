@@ -53,6 +53,7 @@ INSTALLED_APPS = [
     "cashouts",
     "tenants",
     "sales_approvals",
+    "apex",
 ]
 
 MIDDLEWARE = [
@@ -130,7 +131,12 @@ AUTH_PASSWORD_VALIDATORS = [
 
 CORS_ALLOWED_ORIGINS = config(
     "CORS_ALLOWED_ORIGINS",
-    default="http://localhost:3000,https://pharmacy-pi-fawn.vercel.app",
+    default=(
+        "http://localhost:3000,http://localhost:3001,"
+        "https://pharmacy-pi-fawn.vercel.app,"
+        "https://pharmacy-ashen-tau.vercel.app,"
+        "https://medicare-admin-topaz.vercel.app"
+    ),
     cast=Csv(),
 )
 
@@ -161,7 +167,7 @@ SIMPLE_JWT = {
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "user.authentication.TenantJWTAuthentication",
     ),
     "DEFAULT_PERMISSION_CLASSES": (
         "rest_framework.permissions.IsAuthenticated",

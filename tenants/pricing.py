@@ -81,3 +81,15 @@ def resolve_pricing(business_type: str = "Pharmacy", modules=None) -> dict:
         "source": "fallback",
         "modules_key": key,
     }
+
+
+def write_audit(*, action: str, pharmacy_tin: str = "", actor_username: str = "", detail: str = "", metadata=None):
+    from .models import ApexAuditLog
+
+    ApexAuditLog.objects.create(
+        action=action,
+        pharmacy_tin=pharmacy_tin or "",
+        actor_username=actor_username or "",
+        detail=detail or "",
+        metadata=metadata or {},
+    )

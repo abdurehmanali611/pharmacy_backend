@@ -160,6 +160,14 @@ class TenantFeedbackThread(models.Model):
     pharmacy_tin = models.CharField(max_length=50, unique=True, db_index=True)
     status = models.CharField(max_length=20, default=STATUS_OPEN, db_index=True)
     closed_at = models.DateTimeField(null=True, blank=True)
+    closed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        db_constraint=False,
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -231,3 +239,17 @@ class SalesAgent(models.Model):
 
     def __str__(self):
         return self.display_name
+
+
+class ApexAuditLog(models.Model):
+    action = models.CharField(max_length=64, db_index=True)
+    pharmacy_tin = models.CharField(max_length=50, blank=True, default="", db_index=True)
+    actor_username = models.CharField(max_length=150, blank=True, default="")
+    detail = models.TextField(blank=True, default="")
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        managed = False
+        db_table = "tenants_apexauditlog"
+        ordering = ["-created_at"]
