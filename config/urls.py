@@ -19,7 +19,12 @@ from django.urls import include, path
 from rest_framework_simplejwt.views import TokenRefreshView
 from user.views import CustomTokenObtainPairView
 
+from .health import health
+
 urlpatterns = [
+    path("", health, name="root-health"),
+    path("health/", health, name="health"),
+    path("health", health),
     path("admin/", admin.site.urls),
     path("api/auth/login/", CustomTokenObtainPairView.as_view(), name="token_obtain_pair"),
     path("api/auth/token/refresh/", TokenRefreshView.as_view(), name="token_refresh"),
